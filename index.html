@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="QR 코드 이미지를 붙여넣고 링크나 텍스트를 확인하세요.">
+<title>QR 코드 리더</title>
+<style>
+:root {color-scheme:light;--fg:#182328;--muted:#66747b;--line:#dce4e7;--accent:#126b56;--panel:#fff;--bg:#f5f8f7; font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+[hidden]{display:none!important}*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);min-height:100vh;display:flex;align-items:center;justify-content:center;padding:28px 18px}
+main{width:min(100%,600px)}
+h1{font-size:clamp(30px,5vw,40px);letter-spacing:-.045em;line-height:1.2;margin:0 0 9px;font-weight:750}
+p{margin:0;color:var(--muted);line-height:1.55}
+.card{margin-top:24px;padding:20px;background:var(--panel);border:1px solid var(--line);border-radius:18px;box-shadow:0 10px 36px #16352a08}
+.drop{border:2px dashed #c8d9d3;border-radius:12px;min-height:210px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center;gap:10px;background:#fafcfb;cursor:pointer;transition:background .15s,border-color .15s}
+.drop:hover,.drop.active,.drop:focus-visible{background:#eef8f3;border-color:var(--accent);outline:none}
+.qr{width:44px;height:44px;color:var(--accent);display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr);gap:4px;margin-bottom:3px}
+.qr i{border:2px solid currentColor;border-radius:2px}.qr i:nth-child(2),.qr i:nth-child(4),.qr i:nth-child(7){border:0}.qr i:nth-child(5),.qr i:nth-child(8),.qr i:nth-child(9){background:currentColor}
+.drop strong{font-size:18px}
+kbd{font:600 13px system-ui;padding:3px 7px;border:1px solid #d9e2df;border-radius:5px;background:#fff;color:#42544d}
+.preview{display:none;max-width:100%;max-height:220px;object-fit:contain;border-radius:8px}
+.drop.has-image .preview{display:block}
+.drop.has-image .qr{display:none}
+.small{font-size:14px}
+.status{font-size:14px;min-height:22px;margin-top:15px}
+.status.error{color:#a52d2d}.status.ok{color:#126b56}
+.result{display:none;margin-top:16px;border-top:1px solid var(--line);padding-top:18px}
+.result.show{display:block}
+label{display:block;font-size:14px;font-weight:650;margin:0 0 8px}
+textarea{resize:vertical;width:100%;min-height:82px;border:1px solid var(--line);border-radius:9px;padding:13px;font-family:ui-monospace,monospace;font-size:15px;line-height:1.5;color:var(--fg);overflow-wrap:anywhere;background:#f8faf9}
+.actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:12px}
+button,a.button{font:600 15px system-ui;min-height:44px;padding:11px 17px;border:1px solid transparent;border-radius:8px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
+button.primary{background:var(--accent);color:white}.secondary{background:white;color:var(--fg);border-color:var(--line)!important}
+button:hover,a.button:hover{filter:brightness(.96)}button:focus-visible,a:focus-visible{outline:3px solid #a9d9c7;outline-offset:2px}
+.clear{margin-left:auto}
+.note{text-align:center;font-size:13px;margin-top:17px}
+@media(max-width:420px){body{align-items:flex-start;padding-top:45px}.card{padding:14px}.drop{padding:20px 12px}.actions button,.actions a{flex:1}.clear{margin-left:0}}
+</style>
+<script src="jsQR.js"></script>
+</head>
+<body>
+<main>
+<h1>QR 코드 리더</h1>
+<p>QR 코드 이미지에서 주소를 추출합니다.</p>
+<section class="card" aria-label="QR 코드 판독">
+<div id="drop" class="drop" role="button" tabindex="0" aria-label="QR 이미지 선택 또는 붙여넣기">
+<div class="qr" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+<img class="preview" id="preview" alt="첨부한 QR 코드 이미지">
+<strong id="dropTitle">이미지를 붙여넣으세요</strong>
+<p class="small"><kbd>Ctrl</kbd> + <kbd>V</kbd> / 이미지 파일 선택 또는 드래그</p>
+</div>
+<input type="file" accept="image/*" id="file" hidden>
+<p class="status" id="status" role="status" aria-live="polite">QR 코드 이미지를 기다리는 중</p>
+<div class="result" id="result">
+<label for="value" id="resultLabel">인식된 주소</label>
+<textarea id="value" readonly spellcheck="false"></textarea>
+<div class="actions">
+<button type="button" class="primary" id="copy">복사</button>
+<a class="button secondary" id="open" target="_blank" rel="noopener noreferrer" hidden>주소 열기</a>
+<button type="button" class="secondary clear" id="clear">초기화</button>
+</div>
+</div>
+</section>
+<p class="note">이미지는 서버로 전송되지 않고 브라우저에서만 처리됩니다.</p>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const drop=$('drop'),file=$('file'),preview=$('preview'),result=$('result'),status=$('status'),value=$('value'),open=$('open');
+let sequence=0, objectUrl='';
+function message(text,type=''){status.textContent=text;status.className='status'+(type?' '+type:'')}
+function reset(){sequence++; if(objectUrl){URL.revokeObjectURL(objectUrl);objectUrl=''};preview.removeAttribute('src');drop.classList.remove('has-image');$('dropTitle').textContent='이미지를 붙여넣으세요';result.classList.remove('show');value.value='';file.value='';open.hidden=true;open.removeAttribute('href');message('QR 코드 이미지를 기다리는 중')}
+function showResult(data){value.value=data;result.classList.add('show');let url;try{url=new URL(data.trim())}catch{};const safe=url&&(url.protocol==='https:'||url.protocol==='http:');$('resultLabel').textContent=safe?'인식된 주소':'인식된 텍스트';open.hidden=!safe;if(safe)open.href=url.href;else open.removeAttribute('href');message('QR 코드 인식 완료','ok');$('copy').textContent='복사'}
+function handle(blob){
+ if(!blob)return;if(blob.type&&!blob.type.startsWith('image/')){message('이미지 파일을 선택해주세요.','error');return}
+ const job=++sequence;
+ result.classList.remove('show');value.value='';open.hidden=true;open.removeAttribute('href');message('QR 코드 인식 중…');
+ if(objectUrl)URL.revokeObjectURL(objectUrl);objectUrl=URL.createObjectURL(blob);
+ preview.src=objectUrl;drop.classList.add('has-image');$('dropTitle').textContent='다른 이미지를 붙여넣으세요';
+ const image=new Image();
+ image.onerror=()=>{if(job===sequence)message('이미지를 읽을 수 없습니다. 다른 파일을 시도해주세요.','error')};
+ image.onload=async()=>{
+   if(job!==sequence)return;
+   try{
+     let data;
+     if('BarcodeDetector' in window){try{const codes=await new BarcodeDetector({formats:['qr_code']}).detect(image);data=codes[0]?.rawValue}catch{}}
+     if(job!==sequence)return;
+     if(!data){
+       const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true});
+       const sizes=[1600,3200,900];
+       for(const max of sizes){const scale=Math.min(1,max/Math.max(image.naturalWidth,image.naturalHeight));canvas.width=Math.max(1,Math.round(image.naturalWidth*scale));canvas.height=Math.max(1,Math.round(image.naturalHeight*scale));ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(image,0,0,canvas.width,canvas.height);const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);const decoded=jsQR(pixels.data,pixels.width,pixels.height,{inversionAttempts:'attemptBoth'});if(decoded){data=decoded.data;break}}
+     }
+     if(job!==sequence)return;
+     if(data)showResult(data);else message('QR 코드를 찾지 못했습니다. 더 선명하거나 가까이 자른 이미지를 사용해보세요.','error');
+   }catch(err){if(job===sequence)message('QR 코드를 인식하는 중 오류가 발생했습니다.','error')}
+ };
+ image.src=objectUrl;
+}
+drop.addEventListener('click',()=>file.click());drop.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();file.click()}});
+file.addEventListener('change',()=>{handle(file.files[0]);file.value=''});
+document.addEventListener('paste',e=>{const item=[...(e.clipboardData?.items||[])].find(x=>x.type.startsWith('image/'));if(item){e.preventDefault();handle(item.getAsFile())}});
+drop.addEventListener('dragover',e=>{e.preventDefault();drop.classList.add('active')});
+drop.addEventListener('dragleave',()=>drop.classList.remove('active'));
+drop.addEventListener('drop',e=>{e.preventDefault();drop.classList.remove('active');handle(e.dataTransfer.files[0])});
+$('clear').addEventListener('click',reset);
+$('copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(value.value);$('copy').textContent='복사 완료'}catch{value.focus();value.select();try{if(!document.execCommand('copy'))throw Error();$('copy').textContent='복사 완료'}catch{message('자동 복사가 제한되었습니다. 선택된 텍스트를 직접 복사하세요.')}}});
+</script>
+</body>
+</html>
